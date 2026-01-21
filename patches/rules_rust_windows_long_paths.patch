@@ -1,0 +1,95 @@
+--- a/cargo/private/cargo_build_script_runner/bin.rs
++++ b/cargo/private/cargo_build_script_runner/bin.rs
+@@ -32,8 +32,9 @@ fn run_buildrs() -> Result<(), String> {
+     // relative to themselves, to fail.
+     let exec_root = env::current_dir().expect("Failed to get current directory");
+     let manifest_dir_env = env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR was not set");
++    let manifest_dir_env = manifest_dir_env.trim_end_matches(|c| c == '/' || c == '\\');
+     let rustc_env = env::var("RUSTC").expect("RUSTC was not set");
+-    let manifest_dir = exec_root.join(manifest_dir_env);
++    let manifest_dir = normalize_path(&exec_root.join(manifest_dir_env));
+     let rustc = exec_root.join(&rustc_env);
+     let Args {
+         progname,
+@@ -87,7 +88,8 @@ fn run_buildrs() -> Result<(), String> {
+     let target_env_vars =
+         get_target_env_vars(&rustc_env).expect("Error getting target env vars from rustc");
+ 
+-    let working_directory = resolve_rundir(&rundir, &exec_root, &manifest_dir)?;
++    let working_directory = normalize_path(&resolve_rundir(&rundir, &exec_root, &manifest_dir)?);
++    let working_directory = maybe_shorten_workdir(&working_directory);
+ 
+     let mut command = Command::new(exec_root.join(progname));
+     command
+@@ -253,6 +255,71 @@ fn symlink_if_not_exists(original: &Path, link: &Path) -> Result<(), String> {
+         .map_err(|err| format!("Failed to create symlink: {err}"))
+ }
+ 
++
++fn normalize_path(path: &Path) -> PathBuf {
++    path.components().collect()
++}
++
++fn maybe_shorten_workdir(working_directory: &Path) -> PathBuf {
++    #[cfg(windows)]
++    {
++        use std::os::windows::ffi::OsStrExt;
++
++        const MAX_WORKDIR_LEN: usize = 248;
++
++        if working_directory.as_os_str().encode_wide().count() <= MAX_WORKDIR_LEN {
++            return working_directory.to_owned();
++        }
++
++        if let Some(short_path) = windows_short_path(working_directory) {
++            return short_path;
++        }
++    }
++
++    working_directory.to_owned()
++}
++
++#[cfg(windows)]
++fn windows_short_path(path: &Path) -> Option<PathBuf> {
++    use std::ffi::OsString;
++    use std::os::windows::ffi::{OsStrExt, OsStringExt};
++
++    #[link(name = "kernel32")]
++    extern "system" {
++        fn GetShortPathNameW(
++            lpszLongPath: *const u16,
++            lpszShortPath: *mut u16,
++            cchBuffer: u32,
++        ) -> u32;
++    }
++
++    let mut current = PathBuf::new();
++    for component in path.components() {
++        current.push(component);
++        let wide: Vec<u16> = current.as_os_str().encode_wide().chain(Some(0)).collect();
++        let mut buffer = vec![0u16; wide.len()];
++        let mut len = unsafe {
++            GetShortPathNameW(wide.as_ptr(), buffer.as_mut_ptr(), buffer.len() as u32)
++        };
++        if len == 0 {
++            return None;
++        }
++        if len as usize > buffer.len() {
++            buffer.resize(len as usize, 0);
++            len = unsafe {
++                GetShortPathNameW(wide.as_ptr(), buffer.as_mut_ptr(), buffer.len() as u32)
++            };
++            if len == 0 {
++                return None;
++            }
++        }
++        buffer.truncate(len as usize);
++        current = PathBuf::from(OsString::from_wide(&buffer));
++    }
++
++    Some(current)
++}
++
+ fn resolve_rundir(rundir: &str, exec_root: &Path, manifest_dir: &Path) -> Result<PathBuf, String> {
+     if rundir.is_empty() {
+         return Ok(manifest_dir.to_owned());
