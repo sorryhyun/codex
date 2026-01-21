@@ -247,7 +247,7 @@ diff -ruN rules_rust_src/rust/private/rustc.bzl rules_rust_mod/rust/private/rust
 +        files = transitive_crate_files,
 +        root_paths = [],
 +        replace_prefixes = {"**/": ""},
-+        hardlink = "auto",
++        hardlink = "off" if toolchain.target_os == "windows" else "auto",
 +        include_external_repositories = ["**"],
 +    )
 +

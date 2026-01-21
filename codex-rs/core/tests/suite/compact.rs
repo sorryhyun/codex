@@ -24,7 +24,6 @@ use core_test_support::skip_if_no_network;
 use core_test_support::test_codex::test_codex;
 use core_test_support::wait_for_event;
 use core_test_support::wait_for_event_match;
-use std::collections::VecDeque;
 use tempfile::TempDir;
 
 use core_test_support::responses::ev_assistant_message;
@@ -101,6 +100,28 @@ fn json_fragment(text: &str) -> String {
         .expect("serialize text to JSON")
         .trim_matches('"')
         .to_string()
+}
+
+fn message_text(item: &serde_json::Value) -> Option<&str> {
+    item.get("content")
+        .and_then(serde_json::Value::as_array)
+        .and_then(|content| content.first())
+        .and_then(|entry| entry.get("text"))
+        .and_then(serde_json::Value::as_str)
+}
+
+fn is_user_message_with_prefix(item: &serde_json::Value, prefix: &str) -> bool {
+    item.get("type").and_then(serde_json::Value::as_str) == Some("message")
+        && item.get("role").and_then(serde_json::Value::as_str) == Some("user")
+        && message_text(item).is_some_and(|text| text.trim_start().starts_with(prefix))
+}
+
+fn is_environment_context_message(item: &serde_json::Value) -> bool {
+    is_user_message_with_prefix(item, "<environment_context>")
+}
+
+fn is_user_instructions_message(item: &serde_json::Value) -> bool {
+    is_user_message_with_prefix(item, "# AGENTS.md instructions for ")
 }
 
 fn non_openai_model_provider(server: &MockServer) -> ModelProviderInfo {
@@ -1724,17 +1745,12 @@ async fn manual_compact_twice_preserves_latest_user_messages() {
         .unwrap_or_else(|| panic!("final turn request missing for {final_user_message}"))
         .input()
         .into_iter()
-        .collect::<VecDeque<_>>();
-
-    // System prompt
-    final_output.pop_front();
-    // Developer instructions
-    final_output.pop_front();
-
-    let _ = final_output
-        .iter_mut()
-        .map(drop_call_id)
+        .filter(|item| !is_environment_context_message(item) && !is_user_instructions_message(item))
         .collect::<Vec<_>>();
+
+    for item in &mut final_output {
+        drop_call_id(item);
+    }
 
     let expected = vec![
         json!({

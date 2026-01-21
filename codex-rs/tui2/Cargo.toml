@@ -111,6 +111,7 @@ arboard = { workspace = true }
 assert_matches = { workspace = true }
 codex-core = { workspace = true, features = ["test-support"] }
 chrono = { workspace = true, features = ["serde"] }
+ctor = { workspace = true }
 insta = { workspace = true }
 pretty_assertions = { workspace = true }
 rand = { workspace = true }
