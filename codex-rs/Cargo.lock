@@ -338,7 +338,6 @@ dependencies = [
  "core_test_support",
  "serde",
  "serde_json",
- "shlex",
  "tokio",
  "uuid",
  "wiremock",
@@ -1021,7 +1020,6 @@ dependencies = [
  "serde",
  "serde_json",
  "serial_test",
- "shlex",
  "tempfile",
  "tokio",
  "toml 0.9.5",
@@ -4276,7 +4274,6 @@ dependencies = [
  "pretty_assertions",
  "serde",
  "serde_json",
- "shlex",
  "tokio",
  "wiremock",
 ]
