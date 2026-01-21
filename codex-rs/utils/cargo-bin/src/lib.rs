@@ -33,7 +33,7 @@ pub fn resolve_runfiles_manifest(runfiles_key: &str) -> Option<PathBuf> {
     let file = std::fs::File::open(manifest).ok()?;
     let reader = BufReader::new(file);
 
-    for line in reader.lines().flatten() {
+    for line in reader.lines().map_while(Result::ok) {
         if line.is_empty() {
             continue;
         }
@@ -52,7 +52,7 @@ pub fn resolve_runfiles_manifest_dir(runfiles_key: &str) -> Option<PathBuf> {
     let reader = BufReader::new(file);
 
     let prefix = format!("{runfiles_key}/");
-    for line in reader.lines().flatten() {
+    for line in reader.lines().map_while(Result::ok) {
         if line.is_empty() {
             continue;
         }

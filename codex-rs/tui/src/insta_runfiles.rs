@@ -21,7 +21,7 @@ fn sync_snapshots(prefix: &str) {
     };
     let reader = BufReader::new(file);
 
-    for line in reader.lines().flatten() {
+    for line in reader.lines().map_while(Result::ok) {
         if line.is_empty() {
             continue;
         }
@@ -37,9 +37,10 @@ fn sync_snapshots(prefix: &str) {
             continue;
         }
         if let Some(parent) = dest.parent()
-            && fs::create_dir_all(parent).is_err() {
-                continue;
-            }
+            && fs::create_dir_all(parent).is_err()
+        {
+            continue;
+        }
         let _ = fs::copy(value, &dest);
     }
 }
