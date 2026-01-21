@@ -249,12 +249,10 @@ fn runfiles_key_from_path(path: &Path) -> Option<String> {
             return Some(normalize_runfiles_key(&rel));
         }
         None
+    } else if path.as_os_str().is_empty() {
+        None
     } else {
-        if path.as_os_str().is_empty() {
-            None
-        } else {
-            Some(normalize_runfiles_key(path))
-        }
+        Some(normalize_runfiles_key(path))
     }
 }
 

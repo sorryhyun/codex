@@ -36,11 +36,10 @@ fn sync_snapshots(prefix: &str) {
         if dest.exists() {
             continue;
         }
-        if let Some(parent) = dest.parent() {
-            if fs::create_dir_all(parent).is_err() {
+        if let Some(parent) = dest.parent()
+            && fs::create_dir_all(parent).is_err() {
                 continue;
             }
-        }
         let _ = fs::copy(value, &dest);
     }
 }
