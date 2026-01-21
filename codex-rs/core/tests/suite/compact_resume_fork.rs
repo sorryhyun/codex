@@ -137,70 +137,6 @@ fn normalize_compact_prompts(requests: &mut [Value]) {
     }
 }
 
-fn message_text(item: &Value) -> Option<&str> {
-    item.get("content")
-        .and_then(Value::as_array)
-        .and_then(|content| content.first())
-        .and_then(|entry| entry.get("text"))
-        .and_then(Value::as_str)
-}
-
-fn is_user_message_with_prefix(item: &Value, prefix: &str) -> bool {
-    item.get("type").and_then(Value::as_str) == Some("message")
-        && item.get("role").and_then(Value::as_str) == Some("user")
-        && message_text(item).is_some_and(|text| text.trim_start().starts_with(prefix))
-}
-
-fn is_user_instructions_message(item: &Value) -> bool {
-    is_user_message_with_prefix(item, "# AGENTS.md instructions for ")
-}
-
-fn is_environment_context_message(item: &Value) -> bool {
-    is_user_message_with_prefix(item, "<environment_context>")
-}
-
-fn extract_initial_context_messages(request: &Value) -> Vec<Value> {
-    request
-        .get("input")
-        .and_then(Value::as_array)
-        .map(|items| {
-            items
-                .iter()
-                .filter(|item| {
-                    is_user_instructions_message(item) || is_environment_context_message(item)
-                })
-                .cloned()
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn user_input_message(text: &str) -> Value {
-    json!({
-      "type": "message",
-      "role": "user",
-      "content": [
-        {
-          "type": "input_text",
-          "text": text
-        }
-      ]
-    })
-}
-
-fn assistant_output_message(text: &str) -> Value {
-    json!({
-      "type": "message",
-      "role": "assistant",
-      "content": [
-        {
-          "type": "output_text",
-          "text": text
-        }
-      ]
-    })
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 /// Scenario: compact an initial conversation, resume it, fork one turn back, and
 /// ensure the model-visible history matches expectations at each request.
@@ -280,7 +216,15 @@ async fn compact_resume_and_fork_preserve_model_history_view() {
         .as_str()
         .unwrap_or_default()
         .to_string();
-    let initial_context = extract_initial_context_messages(&requests[0]);
+    let permissions_message = requests[0]["input"][0].clone();
+    let user_instructions = requests[0]["input"][1]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let environment_context = requests[0]["input"][2]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
     let tool_calls = json!(requests[0]["tools"].as_array());
     let prompt_cache_key = requests[0]["prompt_cache_key"]
         .as_str()
@@ -293,18 +237,48 @@ async fn compact_resume_and_fork_preserve_model_history_view() {
     let summary_after_compact = extract_summary_message(&requests[2], SUMMARY_TEXT);
     let summary_after_resume = extract_summary_message(&requests[3], SUMMARY_TEXT);
     let summary_after_fork = extract_summary_message(&requests[4], SUMMARY_TEXT);
-
-    let mut user_turn_1_input = initial_context.clone();
-    user_turn_1_input.push(user_input_message("hello world"));
     let user_turn_1 = json!(
     {
       "model": expected_model,
       "instructions": prompt,
-      "input": user_turn_1_input,
+      "input": [
+        permissions_message,
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": user_instructions
+            }
+          ]
+        },
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": environment_context
+            }
+          ]
+        },
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "hello world"
+            }
+          ]
+        }
+      ],
       "tools": tool_calls,
       "tool_choice": "auto",
       "parallel_tool_calls": false,
       "reasoning": {
+        "effort": "medium",
         "summary": "auto"
       },
       "store": false,
@@ -314,20 +288,68 @@ async fn compact_resume_and_fork_preserve_model_history_view() {
       ],
       "prompt_cache_key": prompt_cache_key
     });
-
-    let mut compact_1_input = initial_context.clone();
-    compact_1_input.push(user_input_message("hello world"));
-    compact_1_input.push(assistant_output_message("FIRST_REPLY"));
-    compact_1_input.push(user_input_message(SUMMARIZATION_PROMPT));
     let compact_1 = json!(
     {
       "model": expected_model,
       "instructions": prompt,
-      "input": compact_1_input,
+      "input": [
+        permissions_message,
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": user_instructions
+            }
+          ]
+        },
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": environment_context
+            }
+          ]
+        },
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "hello world"
+            }
+          ]
+        },
+        {
+          "type": "message",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "FIRST_REPLY"
+            }
+          ]
+        },
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": SUMMARIZATION_PROMPT
+            }
+          ]
+        }
+      ],
       "tools": [],
       "tool_choice": "auto",
       "parallel_tool_calls": false,
       "reasoning": {
+        "effort": "medium",
         "summary": "auto"
       },
       "store": false,
@@ -337,20 +359,59 @@ async fn compact_resume_and_fork_preserve_model_history_view() {
       ],
       "prompt_cache_key": prompt_cache_key
     });
-
-    let mut user_turn_2_input = initial_context.clone();
-    user_turn_2_input.push(user_input_message("hello world"));
-    user_turn_2_input.push(summary_after_compact);
-    user_turn_2_input.push(user_input_message("AFTER_COMPACT"));
     let user_turn_2_after_compact = json!(
     {
       "model": expected_model,
       "instructions": prompt,
-      "input": user_turn_2_input,
+      "input": [
+        permissions_message,
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": user_instructions
+            }
+          ]
+        },
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": environment_context
+            }
+          ]
+        },
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "hello world"
+            }
+          ]
+        },
+        summary_after_compact,
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "AFTER_COMPACT"
+            }
+          ]
+        }
+      ],
       "tools": tool_calls,
       "tool_choice": "auto",
       "parallel_tool_calls": false,
       "reasoning": {
+        "effort": "medium",
         "summary": "auto"
       },
       "store": false,
@@ -360,22 +421,100 @@ async fn compact_resume_and_fork_preserve_model_history_view() {
       ],
       "prompt_cache_key": prompt_cache_key
     });
-
-    let mut user_turn_3_resume_input = initial_context.clone();
-    user_turn_3_resume_input.push(user_input_message("hello world"));
-    user_turn_3_resume_input.push(summary_after_resume);
-    user_turn_3_resume_input.push(user_input_message("AFTER_COMPACT"));
-    user_turn_3_resume_input.push(assistant_output_message("AFTER_COMPACT_REPLY"));
-    user_turn_3_resume_input.push(user_input_message("AFTER_RESUME"));
     let usert_turn_3_after_resume = json!(
     {
       "model": expected_model,
       "instructions": prompt,
-      "input": user_turn_3_resume_input,
+      "input": [
+        permissions_message,
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": user_instructions
+            }
+          ]
+        },
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": environment_context
+            }
+          ]
+        },
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "hello world"
+            }
+          ]
+        },
+        summary_after_resume,
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "AFTER_COMPACT"
+            }
+          ]
+        },
+        {
+          "type": "message",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "AFTER_COMPACT_REPLY"
+            }
+          ]
+        },
+        permissions_message,
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": user_instructions
+            }
+          ]
+        },
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": environment_context
+            }
+          ]
+        },
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "AFTER_RESUME"
+            }
+          ]
+        }
+      ],
       "tools": tool_calls,
       "tool_choice": "auto",
       "parallel_tool_calls": false,
       "reasoning": {
+        "effort": "medium",
         "summary": "auto"
       },
       "store": false,
@@ -385,22 +524,121 @@ async fn compact_resume_and_fork_preserve_model_history_view() {
       ],
       "prompt_cache_key": prompt_cache_key
     });
-
-    let mut user_turn_3_fork_input = initial_context;
-    user_turn_3_fork_input.push(user_input_message("hello world"));
-    user_turn_3_fork_input.push(summary_after_fork);
-    user_turn_3_fork_input.push(user_input_message("AFTER_COMPACT"));
-    user_turn_3_fork_input.push(assistant_output_message("AFTER_COMPACT_REPLY"));
-    user_turn_3_fork_input.push(user_input_message("AFTER_FORK"));
     let user_turn_3_after_fork = json!(
     {
       "model": expected_model,
       "instructions": prompt,
-      "input": user_turn_3_fork_input,
+      "input": [
+        permissions_message,
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": user_instructions
+            }
+          ]
+        },
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": environment_context
+            }
+          ]
+        },
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "hello world"
+            }
+          ]
+        },
+        summary_after_fork,
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "AFTER_COMPACT"
+            }
+          ]
+        },
+        {
+          "type": "message",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "AFTER_COMPACT_REPLY"
+            }
+          ]
+        },
+        permissions_message,
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": user_instructions
+            }
+          ]
+        },
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": environment_context
+            }
+          ]
+        },
+        permissions_message,
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": user_instructions
+            }
+          ]
+        },
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": environment_context
+            }
+          ]
+        },
+        {
+          "type": "message",
+          "role": "user",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "AFTER_FORK"
+            }
+          ]
+        }
+      ],
       "tools": tool_calls,
       "tool_choice": "auto",
       "parallel_tool_calls": false,
       "reasoning": {
+        "effort": "medium",
         "summary": "auto"
       },
       "store": false,
@@ -500,22 +738,99 @@ async fn compact_resume_after_second_compaction_preserves_history() {
         .as_str()
         .unwrap_or_default()
         .to_string();
-    let initial_context = extract_initial_context_messages(&requests[0]);
+    let permissions_message = requests[0]["input"][0].clone();
+    let user_instructions = requests[0]["input"][1]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let environment_instructions = requests[0]["input"][2]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
 
     // Build expected final request input: initial context + forked user message +
     // compacted summary + post-compact user message + resumed user message.
     let summary_after_second_compact =
         extract_summary_message(&requests[requests.len() - 3], SUMMARY_TEXT);
 
-    let mut expected_input = initial_context;
-    expected_input.push(user_input_message("AFTER_FORK"));
-    expected_input.push(summary_after_second_compact);
-    expected_input.push(user_input_message("AFTER_COMPACT_2"));
-    expected_input.push(user_input_message(AFTER_SECOND_RESUME));
     let mut expected = json!([
       {
         "instructions": prompt,
-        "input": expected_input,
+        "input": [
+          permissions_message,
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": user_instructions
+              }
+            ]
+          },
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": environment_instructions
+              }
+            ]
+          },
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "AFTER_FORK"
+              }
+            ]
+          },
+          summary_after_second_compact,
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "AFTER_COMPACT_2"
+              }
+            ]
+          },
+          permissions_message,
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": user_instructions
+              }
+            ]
+          },
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": environment_instructions
+              }
+            ]
+          },
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "AFTER_SECOND_RESUME"
+              }
+            ]
+          }
+        ],
       }
     ]);
     normalize_line_endings(&mut expected);
@@ -673,7 +988,10 @@ async fn start_test_conversation(
 async fn user_turn(conversation: &Arc<CodexThread>, text: &str) {
     conversation
         .submit(Op::UserInput {
-            items: vec![UserInput::Text { text: text.into() }],
+            items: vec![UserInput::Text {
+                text: text.into(),
+                text_elements: Vec::new(),
+            }],
             final_output_json_schema: None,
         })
         .await
